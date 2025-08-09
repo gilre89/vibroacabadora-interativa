@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Vibroacabadora 3D — Protótipo Interativo (Three.js)</title>
+<style>
+  :root{
+    --bg:#0b1220;
+    --card:#f8fafc;
+    --accent:#0ea5a4;
+    --muted:#64748b;
+    --maxw:1200px;
+  }
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#071427 0%, #06101a 100%);color:#e6f6f5}
+  .wrap{max-width:var(--maxw);margin:18px auto;padding:12px;display:grid;grid-template-columns:1fr 360px;gap:16px;}
+  header{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px}
+  header h1{font-size:18px;margin:0}
+  .viewer{background:#0b1520;border-radius:10px;min-height:640px;position:relative;overflow:hidden;border:1px solid rgba(255,255,255,0.04)}
+  canvas{display:block;width:100%;height:100%}
+  .side{background:var(--card);border-radius:10px;padding:14px;color:#081226;box-shadow:0 10px 28px rgba(0,0,0,0.45)}
+  .part-title{font-weight:700;margin:0 0 6px 0}
+  .part-desc{font-size:13px;color:#334155;margin:0 0 12px 0;line-height:1.4}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+  .btn{background:var(--accent);border:none;color:white;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600}
+  .btn.ghost{background:transparent;color:var(--accent);border:1px solid rgba(14,165,164,0.15)}
+  .steps{margin-top:10px;font-size:13px}
+  .step{padding:8px;border-radius:8px;background:#eef2f6;margin-bottom:8px;cursor:pointer}
+  .step.active{background:linear-gradient(90deg,#e6fffb,#bafaf6)}
+  footer{grid-column:1/-1;color:var(--muted);font-size:12px;margin-top:6px}
+  .legend{position:absolute;left:12px;bottom:12px;background:rgba(2,6,23,0.6);color:white;padding:8px;border-radius:8px;font-size:13px}
+  /* responsive */
+  @media(max-width:980px){.wrap{grid-template-columns:1fr; padding:12px} .side{order:2} .viewer{order:1;min-height:420px}}
+</style>
+</head>
+<body>
+<div class="wrap" role="application" aria-label="Vibroacabadora 3D interativa">
+  <header>
+    <div>
+      <h1>Vibroacabadora — Protótipo 3D (simplificado)</h1>
+      <p style="margin:0;color:#9fb6b4;font-size:13px">Use mouse/touch para girar. Clique nas partes para ver explicações.</p>
+    </div>
+    <div>
+      <button class="btn" id="btnFlow">Fluxo de Operação</button>
+      <button class="btn ghost" id="btnReset">Reiniciar câmera</button>
+    </div>
+  </header>
+
+  <div class="viewer" id="viewer">
+    <canvas id="three-canvas" tabindex="0" aria-label="Visualizador 3D"></canvas>
+    <div class="legend">Hotspots: clique no modelo</div>
+  </div>
+
+  <aside class="side" aria-live="polite">
+    <h3 class="part-title" id="partTitle">Clique em uma parte</h3>
+    <p class="part-desc" id="partDesc">Ao clicar em uma área da máquina (funil, esteira, mesa/screed, rolos ou cabine) você verá uma explicação técnica.</p>
+
+    <div class="controls">
+      <button class="btn" id="playAnim">Iniciar animação</button>
+      <button class="btn ghost" id="pauseAnim">Pausar animação</button>
+    </div>
+
+    <div class="steps" id="flowSteps" aria-hidden="true" style="display:none">
+      <div class="step" data-step="0"><strong>1 — Recebimento do material</strong><div style="font-size:13px;color:#475569">Caminhão despeja asfalto no funil (hopper).</div></div>
+      <div class="step" data-step="1"><strong>2 — Transporte</strong><div style="font-size:13px;color:#475569">Esteira move o material até a mesa.</div></div>
+      <div class="step" data-step="2"><strong>3 — Distribuição</strong><div style="font-size:13px;color:#475569">Mesa (screed) nivela e distribui material.</div></div>
+      <div class="step" data-step="3"><strong>4 — Vibração e compactação</strong><div style="font-size:13px;color:#475569">Vibradores e rolos compactam a camada final.</div></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="btn" id="prevStep">Anterior</button>
+        <button class="btn" id="nextStep">Próximo</button>
+      </div>
+    </div>
+
+    <div style="margin-top:12px">
+      <small style="color:#475569">Dica: depois de clicar numa parte, use "Iniciar animação" para ver movimentos.</small>
+    </div>
+  </aside>
+
+  <footer>Protótipo 3D — versão simplificada. Quer texturas reais ou exportar para GLB/MP4? Peça na próxima mensagem.</footer>
+</div>
+
+<!-- three.js as module -->
+<script type="module">
+import * as THREE from 'https://unpkg.com/three@0.158.0/build/three.module.js';
+import { OrbitControls } from 'https://unpkg.com/three@0.158.0/examples/jsm/controls/OrbitControls.js';
+
+const canvas = document.getElementById('three-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(canvas.clientWidth || 800, canvas.clientHeight || 600, false);
+renderer.outputEncoding = THREE.sRGBEncoding;
+
+// scene & camera
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x071427);
+
+const camera = new THREE.PerspectiveCamera(45, canvas.clientWidth / canvas.clientHeight, 0.1, 2000);
+camera.position.set(5.5, 3.2, 6.0);
+
+// orbit controls
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(3.5, 0.8, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 2;
+controls.maxDistance = 25;
+
+// lights
+const hemi = new THREE.HemisphereLight(0xbfeeff, 0x202033, 0.9);
+scene.add(hemi);
+const dir = new THREE.DirectionalLight(0xffffff, 0.8);
+dir.position.set(5,10,7);
+dir.castShadow = true;
+scene.add(dir);
+
+// ground
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x0b1220, metalness:0.1, roughness:0.9 });
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), groundMat);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -0.05;
+scene.add(ground);
+
+// group for machine
+const machine = new THREE.Group();
+scene.add(machine);
+
+// common materials
+const metal = new THREE.MeshStandardMaterial({ color: 0x8aa6ac, metalness:0.6, roughness:0.35 });
+const dark = new THREE.MeshStandardMaterial({ color: 0x0b1220, metalness:0.1, roughness:0.7 });
+const lightPanel = new THREE.MeshStandardMaterial({ color: 0xecf8f7, metalness:0.2, roughness:0.5 });
+
+// ---------- CREATE PARTS ---------- //
+// HOPPER (funil) - box with sloped front
+const hopper = new THREE.Group();
+hopper.name = "hopper";
+const hopperBase = new THREE.Mesh(new THREE.BoxGeometry(1.8,0.6,1.0), metal);
+hopperBase.position.set(0.9,0.3,0);
+hopper.add(hopperBase);
+// sloped front (use a Box clipped as wedge via geometry)
+const wedge = new THREE.Mesh(new THREE.BoxGeometry(1.8,0.6,1.0), metal);
+wedge.position.set(0.9,-0.05,0.0);
+wedge.rotation.x = -Math.PI/10;
+hopper.add(wedge);
+hopper.position.set(0,0.15,0);
+machine.add(hopper);
+
+// CONVEYOR / ESTEIRA (plane with animated canvas texture)
+const conveyor = new THREE.Group();
+conveyor.name = "conveyor";
+// base frame
+const convFrame = new THREE.Mesh(new THREE.BoxGeometry(3.8,0.15,0.8), metal);
+convFrame.position.set(2.4,0.075,0);
+conveyor.add(convFrame);
+
+// animated belt: create a canvas texture with stripes and animate by shifting an offset
+const beltCanvas = document.createElement('canvas');
+beltCanvas.width = 256; beltCanvas.height = 64;
+const beltCtx = beltCanvas.getContext('2d');
+function drawBelt(off=0){
+  beltCtx.fillStyle = '#101820';
+  beltCtx.fillRect(0,0,beltCanvas.width,beltCanvas.height);
+  beltCtx.fillStyle = '#0b1220';
+  for(let x = -64 + (off%64); x < beltCanvas.width+64; x+=32){
+    beltCtx.fillRect(x,0,16,beltCanvas.height);
+  }
+}
+drawBelt(0);
+const beltTex = new THREE.CanvasTexture(beltCanvas);
+beltTex.wrapS = THREE.RepeatWrapping;
+beltTex.wrapT = THREE.RepeatWrapping;
+beltTex.repeat.set(4,1);
+const beltMat = new THREE.MeshStandardMaterial({ map: beltTex, metalness:0.1, roughness:0.7 });
+const belt = new THREE.Mesh(new THREE.BoxGeometry(3.6,0.06,0.7), beltMat);
+belt.position.set(2.4,0.18,0);
+conveyor.add(belt);
+conveyor.position.set(0.6,0,0);
+machine.add(conveyor);
+
+// SCREED / MESA (flat plate that can vibrate)
+const screed = new THREE.Group();
+screed.name = "screed";
+const screedPlate = new THREE.Mesh(new THREE.BoxGeometry(3.4,0.12,1.2), lightPanel);
+screedPlate.position.set(5.9,0.06,0);
+screed.add(screedPlate);
+// vibrators visual
+const vibGeo = new THREE.CylinderGeometry(0.06,0.06,0.3,12);
+const vibMat = new THREE.MeshStandardMaterial({ color:0xdbeff0, metalness:0.3, roughness:0.4 });
+for(let i=0;i<4;i++){
+  const v = new THREE.Mesh(vibGeo, vibMat);
+  v.rotation.z = Math.PI/2;
+  v.position.set(5.2 + i*0.6, 0.2, 0.0);
+  screed.add(v);
+}
+machine.add(screed);
+
+// ROLLERS (compactadores) - three cylinders
+const rollers = new THREE.Group();
+rollers.name = "rollers";
+for(let i=0;i<3;i++){
+  const r = new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.22,0.9,24), dark);
+  r.rotation.z = Math.PI/2;
+  r.position.set(8.4 + i*0.35, 0.22, 0);
+  rollers.add(r);
+}
+machine.add(rollers);
+
+// CABINE (operator cabin)
+const cab = new THREE.Group();
+cab.name = "cab";
+const cabBox = new THREE.Mesh(new THREE.BoxGeometry(1.15,0.9,0.9), lightPanel);
+cabBox.position.set(3.6,0.6,0);
+cab.add(cabBox);
+const cabWindow = new THREE.Mesh(new THREE.PlaneGeometry(0.85,0.4), new THREE.MeshStandardMaterial({ color:0x0b1220, roughness:0.6 }));
+cabWindow.position.set(3.6,0.75,0.46);
+cab.add(cabWindow);
+machine.add(cab);
+
+// reposition and scale machine as needed
+machine.position.set(0,0,0);
+machine.scale.set(1,1,1);
+
+// add simple bounding plane under machine for shadows feel
+const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0.08, transparent: true });
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 2.8), shadowMat);
+shadow.rotation.x = -Math.PI/2;
+shadow.position.set(3.5,0.01,0);
+scene.add(shadow);
+
+// ---------- HOTSPOTS handling (raycaster) ---------- //
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+const clickableNames = ['hopper','conveyor','screed','rollers','cab'];
+
+function onPointerDown(event){
+  // compute pointer in normalized device coords
+  const rect = renderer.domElement.getBoundingClientRect();
+  mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+
+  // find intersections with machine children (look for name match)
+  const intersects = raycaster.intersectObjects(machine.children, true);
+  if(intersects.length){
+    // climb up to find parent with name in clickableNames
+    let o = intersects[0].object;
+    while(o && !clickableNames.includes(o.name)){
+      o = o.parent;
+    }
+    if(o && clickableNames.includes(o.name)){
+      handleClickPart(o.name);
+    }
+  }
+}
+renderer.domElement.addEventListener('pointerdown', onPointerDown, false);
+
+// ---------- UI update on click ---------- //
+const partsInfo = {
+  hopper: {
+    title: "Funil (Hopper)",
+    desc: "Recebe o material asfáltico dos caminhões. Alimenta a esteira de forma contínua. Verificar raspadores e descargas regularmente."
+  },
+  conveyor: {
+    title: "Esteira transportadora",
+    desc: "Transfere o material do funil até a mesa. Velocidade ajustável controla a vazão. Atenção a desgaste de lona e acúmulo de material."
+  },
+  screed: {
+    title: "Mesa / Screed",
+    desc: "Nivela e distribui o asfalto antes da compactação. Ajuste largura, inclinação e vibradores conforme projeto."
+  },
+  rollers: {
+    title: "Rolos compactadores",
+    desc: "Executam a compactação final. Parâmetros importantes: amplitude, frequência, pressão e velocidade de passagem."
+  },
+  cab: {
+    title: "Cabine do operador",
+    desc: "Contém controles de velocidade, ajustes da mesa e monitoramento. Ergonomia e visibilidade são essenciais."
+  }
+};
+
+function handleClickPart(name){
+  const titleEl = document.getElementById('partTitle');
+  const descEl = document.getElementById('partDesc');
+  const info = partsInfo[name];
+  titleEl.textContent = info.title;
+  descEl.textContent = info.desc;
+
+  // visual feedback: pulse the part
+  pulsePart(name);
+}
+
+function pulsePart(name){
+  // simple scale up/down animation
+  const obj = machine.getObjectByName(name);
+  if(!obj) return;
+  const initial = obj.scale.clone();
+  const tl = { t:0 };
+  // simple frame-based animation
+  let frames = 0;
+  const maxFrames = 30;
+  function frame(){
+    frames++;
+    const s = 1 + 0.06 * Math.sin((frames / maxFrames) * Math.PI);
+    obj.scale.set(initial.x * s, initial.y * s, initial.z * s);
+    if(frames < maxFrames) requestAnimationFrame(frame);
+    else obj.scale.copy(initial);
+  }
+  frame();
+}
+
+// ---------- Flow of operation (guide) ---------- //
+let flowActive = false;
+const flowStepsEl = document.getElementById('flowSteps');
+const stepsEls = Array.from(flowStepsEl.querySelectorAll('.step'));
+let flowIndex = 0;
+
+document.getElementById('btnFlow').addEventListener('click', ()=>{
+  flowActive = !flowActive;
+  flowStepsEl.style.display = flowActive ? 'block' : 'none';
+  if(flowActive){ flowIndex = 0; updateFlow(); runFlowStep(flowIndex); }
+});
+document.getElementById('nextStep').addEventListener('click', ()=> { if(flowIndex < stepsEls.length-1) flowIndex++; updateFlow(); runFlowStep(flowIndex); });
+document.getElementById('prevStep').addEventListener('click', ()=> { if(flowIndex > 0) flowIndex--; updateFlow(); runFlowStep(flowIndex); });
+
+function updateFlow(){
+  stepsEls.forEach((el,i)=> el.classList.toggle('active', i === flowIndex));
+}
+
+function runFlowStep(idx){
+  const names = ['hopper','conveyor','screed','rollers'];
+  const name = names[idx];
+  handleClickPart(name);
+  // focus camera on part
+  focusOnPart(name);
+  // play short animation relevant to step
+  if(name === 'conveyor'){ beltRunning = true; }
+  else if(name === 'screed'){ screedVibrate = true; setTimeout(()=> screedVibrate=false, 1800); }
+  else if(name === 'rollers'){ rollersSpin = true; setTimeout(()=> rollersSpin=false, 2000); }
+}
+
+// camera focus helper
+function focusOnPart(name){
+  const obj = machine.getObjectByName(name);
+  if(!obj) return;
+  // compute world position
+  const box = new THREE.Box3().setFromObject(obj);
+  const center = new THREE.Vector3();
+  box.getCenter(center);
+  // animate camera target and position roughly
+  controls.target.copy(center);
+  // move camera a bit back
+  const dir = new THREE.Vector3().subVectors(camera.position, controls.target).normalize().multiplyScalar(1.4);
+  camera.position.copy(center.clone().add(dir));
+}
+
+// ---------- Animations ---------- //
+let lastTime = performance.now();
+let beltOffset = 0;
+let beltRunning = true;
+let screedVibrate = false;
+let rollersSpin = false;
+
+function animate(time){
+  const dt = (time - lastTime) / 1000;
+  lastTime = time;
+
+  // controls
+  controls.update();
+
+  // animate belt by drawing canvas with offset
+  if(beltRunning){
+    beltOffset += dt * 180; // pixels per second
+    drawBelt(beltOffset);
+    beltTex.needsUpdate = true;
+  }
+
+  // simple screed vibration (translate Y slightly)
+  if(screedVibrate){
+    const amp = 0.04;
+    screed.rotation.x = Math.sin(time * 0.03) * amp;
+    screed.position.y = Math.abs(Math.sin(time * 0.03)) * 0.01;
+  } else {
+    screed.rotation.x = 0;
+    screed.position.y = 0;
+  }
+
+  // rollers spin visual (rotate around axis)
+  if(rollersSpin){
+    rollers.children.forEach((r,i)=>{
+      r.rotation.x += dt * 20;
+    });
+  }
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+
+// controls for play/pause animations
+document.getElementById('playAnim').addEventListener('click', ()=> { beltRunning = true; });
+document.getElementById('pauseAnim').addEventListener('click', ()=> { beltRunning = false; });
+
+// reset camera
+document.getElementById('btnReset').addEventListener('click', ()=>{
+  controls.reset();
+  camera.position.set(5.5,3.2,6.0);
+  controls.target.set(3.5,0.8,0);
+});
+
+// handle resize
+function onWindowResize(){
+  const width = canvas.clientWidth || canvas.parentElement.clientWidth;
+  const height = canvas.clientHeight || canvas.parentElement.clientHeight;
+  camera.aspect = width / Math.max(height, 200);
+  camera.updateProjectionMatrix();
+  renderer.setSize(width, height, false);
+}
+window.addEventListener('resize', onWindowResize);
+onWindowResize();
+
+// initial camera framing
+focusOnPart('hopper');
+
+</script>
+</body>
+</html>
